@@ -476,6 +476,6 @@ The VPS only needs Docker, `docker-compose.prod.yml` and `.env` in `/home/ubuntu
 - **Roll back:** re-run the `deploy` job of an earlier successful run. It redeploys that commit's images without rebuilding. Migrations are not undone.
 - **Frontend settings** are baked in at build time from repository variables: `VITE_API_BASE_URL` (default `https://api.aicompliance.vanndavidteng.com`) and `VITE_ENABLE_DEMO_LOGIN` (default `true`).
 - **Server architecture:** images are built for `linux/amd64`. For an ARM VPS, set the repository variable `IMAGE_PLATFORMS` to `linux/arm64`.
-- **Database access:** Postgres listens on `127.0.0.1:5432` on the VPS only. Use an SSH tunnel (`ssh -L 5432:127.0.0.1:5432 <vps>`) to reach it from your machine.
+- **Database access:** Postgres has no published port and sits on an internal Docker network shared only with the backend, so it can't be reached from outside or reach the internet. Its password is `POSTGRES_PASSWORD` in the VPS `.env`, which `DATABASE_URL` must match. For a shell: `docker exec -it aicompliance_postgres psql -U postgres aicompliance`.
 
 The Lambda worker (`lambdaWorker/`) is still deployed separately.

@@ -123,7 +123,9 @@ jobs:
             $compose run --rm --label traefik.enable=false backend npx prisma migrate deploy
 
             # Fails the job if the new backend never reports healthy.
-            $compose up -d --wait
+            # --remove-orphans drops containers from services no longer in the
+            # compose file, so retired services do not keep running unnoticed.
+            $compose up -d --wait --remove-orphans
 
             # Tag what is now running as :latest so a manual `up -d` without
             # IMAGE_TAG keeps this version, then drop older images of this app.
