@@ -8,7 +8,11 @@
 #
 # Keep this file in /home/ubuntu/traefik-projects/AiCompliance: the Compose
 # project name comes from that folder, and so does the Postgres volume name
-# (aicompliance_postgres_data). Moving it would start an empty database.
+# (aicompliance_pgdata). Moving it would start an empty database.
+#
+# The earlier volume, aicompliance_postgres_data, is the database that was
+# compromised on 2026-11-20 through the public port and default password. It is
+# kept only as evidence and must never be mounted again.
 
 services:
   postgres:
@@ -19,20 +23,23 @@ services:
     restart: always
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      # Set in .env next to this file, and used in DATABASE_URL there too.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: aicompliance
-    # Loopback only: reachable from the VPS itself or through an SSH tunnel.
-    # Docker's published ports bypass ufw, so a bare "5432:5432" is public.
-    ports:
-      - "127.0.0.1:5432:5432"
+    # No published port and only the internal "db" network: nothing outside
+    # this stack can reach Postgres, and Postgres cannot reach the internet.
+    # For a shell: docker exec -it aicompliance_postgres psql -U postgres aicompliance
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d aicompliance"]
+      # -h 127.0.0.1 so the check fails during first-run initdb, when the
+      # temporary server only listens on the Unix socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d aicompliance"]
       interval: 5s
       timeout: 5s
       retries: 10
-    networks: [web]
+      start_period: 30s
+    networks: [db]
 
   backend:
     image: ghcr.io/vanndavid/aicompliance-backend:${IMAGE_TAG:-latest}
@@ -43,9 +50,11 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
-    networks: [web]
+    networks: [web, db]
     labels:
       - "traefik.enable=true"
+      # The backend is on two networks; Traefik can only reach it on "web".
+      - "traefik.docker.network=web"
       - "traefik.http.routers.aicompliance-api.rule=Host(`api.aicompliance.vanndavidteng.com`)"
       - "traefik.http.routers.aicompliance-api.entrypoints=web,websecure"
       - "traefik.http.routers.aicompliance-api.tls=true"
@@ -66,8 +75,10 @@ services:
       - "traefik.http.services.aicompliance-frontend.loadbalancer.server.port=80"
 
 volumes:
-  postgres_data:
+  pgdata:
 
 networks:
   web:
     external: true
+  db:
+    internal: true
