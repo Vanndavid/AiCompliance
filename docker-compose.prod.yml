@@ -10,9 +10,10 @@
 # project name comes from that folder, and so does the Postgres volume name
 # (aicompliance_pgdata). Moving it would start an empty database.
 #
-# The earlier volume, aicompliance_postgres_data, is the database that was
-# compromised on 2026-11-20 through the public port and default password. It is
-# kept only as evidence and must never be mounted again.
+# The earlier volume, aicompliance_postgres_data, held the database that was
+# compromised on 2026-11-20 through the public port and default password. It was
+# deleted on 2026-12-08; pgdata was created fresh and restored from a data-only
+# dump.
 
 services:
   postgres:
