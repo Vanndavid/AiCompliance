@@ -31,9 +31,6 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY prisma ./prisma
 COPY --from=build /app/dist ./dist
-# src/middleware/upload.ts creates ./uploads when it loads; the app runs as the
-# unprivileged node user, so that folder has to exist and belong to it.
-RUN mkdir -p uploads && chown node:node uploads
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 \
