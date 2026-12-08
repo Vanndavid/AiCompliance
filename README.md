@@ -470,3 +470,21 @@ docker-compose up -d --build
 
 # Testing Backend
 docker exec -it aicompliance_backend npm test
+```
+
+## Deployment
+
+Pushing to `main` runs `.github/workflows/deploy.yml`:
+
+1. **CI** (`node.js.yml`): backend tests and type-check, frontend build. Nothing deploys unless this passes.
+2. **Build**: the backend (`Dockerfile`) and frontend (`frontend/Dockerfile`) images are built in GitHub Actions and pushed to GHCR as `ghcr.io/vanndavid/aicompliance-{backend,frontend}:<commit-sha>`.
+3. **Deploy**: the job copies `docker-compose.prod.yml` to the VPS, pulls the images, runs `prisma migrate deploy` in a one-off container, then `docker compose up -d --wait`, which fails the job if the backend never turns healthy.
+
+The VPS only needs Docker, `docker-compose.prod.yml` and `.env` in `/home/ubuntu/traefik-projects/AiCompliance`. It does not build anything or need the source.
+
+- **Roll back:** re-run the `deploy` job of an earlier successful run. It redeploys that commit's images without rebuilding. Migrations are not undone.
+- **Frontend settings** are baked in at build time from repository variables: `VITE_API_BASE_URL` (default `https://api.aicompliance.vanndavidteng.com`) and `VITE_ENABLE_DEMO_LOGIN` (default `true`).
+- **Server architecture:** images are built for `linux/amd64`. For an ARM VPS, set the repository variable `IMAGE_PLATFORMS` to `linux/arm64`.
+- **Database access:** Postgres listens on `127.0.0.1:5432` on the VPS only. Use an SSH tunnel (`ssh -L 5432:127.0.0.1:5432 <vps>`) to reach it from your machine.
+
+The Lambda worker (`lambdaWorker/`) is still deployed separately.

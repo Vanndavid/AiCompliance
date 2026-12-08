@@ -1,0 +1,14 @@
+# Backend image build context: only what the Dockerfile copies. Everything
+# else (frontend, lambdaWorker, .env files, node_modules) stays out.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!prisma
+!src
+src/tests
+src/**/*.js
+src/**/*.map
+src/**/*.d.ts
+**/.env*

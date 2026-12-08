@@ -1,42 +1,136 @@
-name: Node.js CI/CD
+name: Deploy
+
+# On every push to main:
+#   1. ci     - backend tests and both builds (node.js.yml)
+#   2. build  - build the backend and frontend images, push them to GHCR
+#               tagged with the commit SHA
+#   3. deploy - copy docker-compose.prod.yml to the VPS, pull the images, run
+#               migrations, restart, and wait until the containers are healthy
+#
+# Roll back: open an earlier successful run of this workflow and re-run its
+# "deploy" job. It redeploys that run's images without rebuilding. Database
+# migrations are not undone.
+#
+# Secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY.
+# Optional repository variables:
+#   VITE_API_BASE_URL       default https://api.aicompliance.vanndavidteng.com
+#   VITE_ENABLE_DEMO_LOGIN  default true (shows the "Try demo" button)
+#   IMAGE_PLATFORMS         default linux/amd64; use linux/arm64 for an ARM VPS
 
 on:
   push:
     branches: [ "main" ]
 
+# One deploy at a time; a newer push waits rather than cancelling a deploy halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  IMAGE_PREFIX: ghcr.io/vanndavid/aicompliance
+  APP_DIR: /home/ubuntu/traefik-projects/AiCompliance
+
 jobs:
-  # JOB: DEPLOY TO VPS
-  deploy:
-    if: github.ref == 'refs/heads/main'
+  ci:
+    uses: ./.github/workflows/node.js.yml
+    permissions:
+      contents: read
+
+  build:
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - image: backend
+            context: .
+            build-args: ""
+          - image: frontend
+            context: frontend
+            build-args: |
+              VITE_API_BASE_URL=${{ vars.VITE_API_BASE_URL || 'https://api.aicompliance.vanndavidteng.com' }}
+              VITE_ENABLE_DEMO_LOGIN=${{ vars.VITE_ENABLE_DEMO_LOGIN || 'true' }}
     steps:
-      - name: SSH and Deploy
-        uses: appleboy/ssh-action@v1.0.3
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: ${{ vars.IMAGE_PLATFORMS || 'linux/amd64' }}
+          push: true
+          tags: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:${{ github.sha }}
+          build-args: ${{ matrix.build-args }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Copy compose file to the VPS
+        uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
-          # Use Key (Recommended) or Password. Setup specific secret in GitHub.
           key: ${{ secrets.VPS_SSH_KEY }}
-          # password: ${{ secrets.VPS_PASSWORD }} 
+          source: docker-compose.prod.yml
+          target: ${{ env.APP_DIR }}
+
+      - name: Pull images, migrate, restart
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          APP_DIR: ${{ env.APP_DIR }}
+          IMAGE_PREFIX: ${{ env.IMAGE_PREFIX }}
+          IMAGE_TAG: ${{ github.sha }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          envs: APP_DIR,IMAGE_PREFIX,IMAGE_TAG,GHCR_USER,GHCR_TOKEN
           script: |
-            # 1. Navigate to your project folder
-            cd /home/ubuntu/traefik-projects/AiCompliance
+            set -eu
+            cd "$APP_DIR"
+            export IMAGE_TAG
+            compose="docker compose -f docker-compose.prod.yml"
 
-            # 2. Pull latest code
-            git stash
-            git pull origin main
+            # The job's token is only valid while this job runs, so log out
+            # straight after pulling rather than leaving it on the VPS.
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+            $compose pull backend frontend
+            docker logout ghcr.io
 
-            # 3. Install dependencies and build
-            npm install
+            # Migrate before replacing containers, so a failed migration leaves
+            # the running version untouched. traefik.enable=false keeps Traefik
+            # from routing requests to this one-off container.
+            $compose run --rm --label traefik.enable=false backend npx prisma migrate deploy
 
-            # 4. Install frontend dependencies and build
-            cd frontend
-            npm install
+            # Fails the job if the new backend never reports healthy.
+            $compose up -d --wait
 
-            # 5. Rebuild and Restart using the PROD file
-            # Note: Ensure docker-compose.prod.yml exists on your server!
-            cd ..
-            docker compose -f docker-compose.prod.yml up -d --build
-            
-            # Optional: Prune old images to save space
+            # Tag what is now running as :latest so a manual `up -d` without
+            # IMAGE_TAG keeps this version, then drop older images of this app.
+            for image in backend frontend; do
+              docker tag "$IMAGE_PREFIX-$image:$IMAGE_TAG" "$IMAGE_PREFIX-$image:latest"
+            done
+            docker images --filter "reference=$IMAGE_PREFIX-*" --format '{{.Repository}}:{{.Tag}}' \
+              | grep -v -e ":$IMAGE_TAG\$" -e ':latest$' \
+              | xargs -r docker rmi || true
             docker image prune -f

@@ -1,14 +1,16 @@
-services:
-  # Database
-  # using atlas
-  # mongo:
-  #   image: mongo:6
-  #   container_name: aicompliance_mongo
-  #   restart: always
-  #   volumes:
-  #     - mongo_data:/data/db
-  #   networks: [web]
+# Production stack on the VPS. The backend and frontend images are built and
+# pushed to GHCR by .github/workflows/deploy.yml; the VPS only pulls them, so
+# it needs this file and .env, but no source checkout or Node.
+#
+# IMAGE_TAG is the commit SHA to run. The deploy job sets it and then tags the
+# running images as :latest locally, so plain `docker compose ... up -d` on the
+# VPS keeps whatever was deployed last.
+#
+# Keep this file in /home/ubuntu/traefik-projects/AiCompliance: the Compose
+# project name comes from that folder, and so does the Postgres volume name
+# (aicompliance_postgres_data). Moving it would start an empty database.
 
+services:
   postgres:
     # pgvector build of Postgres 16 - the base image does not ship the extension,
     # and the DocumentChunk migration creates it.
@@ -19,8 +21,10 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: aicompliance
+    # Loopback only: reachable from the VPS itself or through an SSH tunnel.
+    # Docker's published ports bypass ufw, so a bare "5432:5432" is public.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -29,43 +33,16 @@ services:
       timeout: 5s
       retries: 10
     networks: [web]
-  # Database GUI (View at http://localhost:8081)
-  # mongo-express:
-  #   image: mongo-express
-  #   container_name: aicompliance_gui
-  #   restart: always
-  #   environment:
-  #     ME_CONFIG_MONGODB_SERVER: mongo
-  #     ME_CONFIG_MONGODB_PORT: 27017
-  #   depends_on:
-  #     - mongo
-  #   networks: [web]
 
-  # Queue Service 
-  # replaced by sqs
-  # redis:
-  #   image: redis:alpine
-  #   container_name: aicompliance_redis
-  #   restart: always
-  #   networks: [web]
-  # ✅ Backend (DEV mode)
   backend:
-    image: node:22-alpine
+    image: ghcr.io/vanndavid/aicompliance-backend:${IMAGE_TAG:-latest}
     container_name: aicompliance_backend
-    working_dir: /app
-    volumes:
-      - .:/app
-    command: sh -c "npm install && npx prisma generate && npx prisma migrate deploy && npm run dev"
-    # ports:
-    #   - "3000:3000"
     env_file:
       - .env
     depends_on:
       postgres:
         condition: service_healthy
-    #   - redis
     restart: unless-stopped
-    # traefik
     networks: [web]
     labels:
       - "traefik.enable=true"
@@ -74,32 +51,11 @@ services:
       - "traefik.http.routers.aicompliance-api.tls=true"
       - "traefik.http.routers.aicompliance-api.tls.certresolver=letsencrypt"
       - "traefik.http.services.aicompliance-api.loadbalancer.server.port=3000"
-  # replaced by lambda worker
-  # worker:
-  #   image: node:22-alpine
-  #   container_name: aicompliance_worker
-  #   working_dir: /app
-  #   volumes:
-  #     - .:/app
-  #   command: npx tsx src/workers/documentWorker.ts
-  #   env_file:
-  #     - .env
-  #   depends_on:
-  #     - redis
-  #     - mongo
-  #   restart: unless-stopped
-  #   networks: [web]
+
   frontend:
-    image: node:22-alpine
+    image: ghcr.io/vanndavid/aicompliance-frontend:${IMAGE_TAG:-latest}
     container_name: aicompliance_frontend
-    working_dir: /app
-    volumes:
-      - ./frontend:/app
-    command: sh -c "npm install && npm run dev -- --host"
-    # ports:
-    #   - "5173:5173"
     restart: unless-stopped
-    # traefik
     networks: [web]
     labels:
       - "traefik.enable=true"
@@ -107,7 +63,7 @@ services:
       - "traefik.http.routers.aicompliance-frontend.entrypoints=web,websecure"
       - "traefik.http.routers.aicompliance-frontend.tls=true"
       - "traefik.http.routers.aicompliance-frontend.tls.certresolver=letsencrypt"
-      - "traefik.http.services.aicompliance-frontend.loadbalancer.server.port=5173"
+      - "traefik.http.services.aicompliance-frontend.loadbalancer.server.port=80"
 
 volumes:
   postgres_data:
