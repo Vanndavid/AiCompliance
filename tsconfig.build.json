@@ -1,0 +1,14 @@
+{
+  // Production build used by `npm run build` and the Docker image: compiles
+  // src/ into dist/ so `node dist/server.js` exists. The base tsconfig has no
+  // outDir because ts-jest, ts-node-dev and tsconfig.scripts.json extend it.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src"],
+  "exclude": ["src/tests", "node_modules"]
+}

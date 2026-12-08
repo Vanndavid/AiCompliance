@@ -4,7 +4,7 @@
   "description": "**SiteSafe.ai** is a prototype internal compliance tool designed for construction, logistics, and trade businesses to prevent **expired licenses, certifications, and insurance documents** from causing site shutdowns, safety incidents, or regulatory fines.",
   "main": "index.js",
   "scripts": {
-    "build": "tsc",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
     "test": "cross-env NODE_ENV=test jest --runInBand",
@@ -41,7 +41,8 @@
     "express-rate-limit": "^8.5.2",
     "jsonwebtoken": "^9.0.3",
     "node-cron": "^4.2.1",
-    "nodemailer": "^10.0.6"
+    "nodemailer": "^10.0.6",
+    "prisma": "^6.19.3"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",
@@ -56,7 +57,6 @@
     "@types/supertest": "^6.0.3",
     "cross-env": "^10.1.0",
     "jest": "^30.2.0",
-    "prisma": "^6.19.3",
     "supertest": "^7.2.2",
     "ts-jest": "^29.4.6",
     "ts-node": "^10.9.2",

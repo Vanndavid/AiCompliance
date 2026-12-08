@@ -1,42 +1,87 @@
-name: Node.js CI
+name: CI
+
+# Runs on pull requests, and is called by deploy.yml before every deploy, so
+# nothing reaches the VPS unless this passes.
 
 on:
-  # push:
-  #   branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  backend:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Type-check and build
+        run: npm run build
+
+      # Tests mock Prisma and AWS, so no database or queue services are needed.
+      - name: Run tests
+        run: npm test
+        env:
+          JWT_SECRET: test_jwt_secret
+          GEMINI_API_KEY: mock_key_for_ci
+          AWS_BUCKET_NAME: dummy-bucket
+          AWS_REGION: ap-southeast-2
+          AWS_ACCESS_KEY_ID: dummy-key
+          AWS_SECRET_ACCESS_KEY: dummy-secret
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and build
+        run: npm run build
+        env:
+          VITE_API_BASE_URL: https://api.example.invalid
+
+  # Pull requests also build both images (without pushing), so a broken
+  # Dockerfile is caught before it reaches main. deploy.yml builds and pushes
+  # them itself, so this job is skipped when deploy.yml calls this workflow.
+  docker:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [22.x] # Match your local version
-
+        image: [ backend, frontend ]
     steps:
-    - uses: actions/checkout@v4
-    
-    - name: Use Node.js ${{ matrix.node-version }}
-      uses: actions/setup-node@v4
-      with:
-        node-version: ${{ matrix.node-version }}
-        cache: 'npm'
-    
-    - name: Install Dependencies
-      run: npm ci
+      - uses: actions/checkout@v4
 
-    - name: Build Backend
-      run: npm run build
+      - uses: docker/setup-buildx-action@v3
 
-    # External services are mocked, so the tests need no database or queue
-    - name: Run Integration Tests
-      run: npm test
-      env:
-        PORT: 4000
-        JWT_SECRET: test_jwt_secret
-        GEMINI_API_KEY: mock_key_for_ci
-        AWS_BUCKET_NAME: dummy-bucket
-        AWS_REGION: ap-southeast-2
-        AWS_ACCESS_KEY_ID: dummy-key
-        AWS_SECRET_ACCESS_KEY: dummy-secret
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.image == 'backend' && '.' || 'frontend' }}
+          push: false
+          build-args: |
+            VITE_API_BASE_URL=https://api.example.invalid
+          cache-from: type=gha,scope=${{ matrix.image }}
