@@ -4,12 +4,14 @@ name: Deploy
 #   1. ci     - backend tests and both builds (node.js.yml)
 #   2. build  - build the backend and frontend images, push them to GHCR
 #               tagged with the commit SHA
-#   3. deploy - copy docker-compose.prod.yml to the VPS, pull the images, run
-#               migrations, restart, and wait until the containers are healthy
+#   3. deploy - copy docker-compose.prod.yml and the backup scripts to the VPS,
+#               pull the images, dump the database, run migrations, restart,
+#               and wait until the containers are healthy
 #
 # Roll back: open an earlier successful run of this workflow and re-run its
 # "deploy" job. It redeploys that run's images without rebuilding. Database
-# migrations are not undone.
+# migrations are not undone; to undo one, restore the dump this deploy took
+# before migrating (README, "Backups").
 #
 # Secrets: VPS_HOST, VPS_USER, VPS_SSH_KEY.
 # Optional repository variables:
@@ -83,13 +85,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Copy compose file to the VPS
+      - name: Copy compose file and backup scripts to the VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          source: docker-compose.prod.yml
+          source: docker-compose.prod.yml,ops/pg-backup.sh,ops/pg-restore-test.sh
           target: ${{ env.APP_DIR }}
 
       - name: Pull images, migrate, restart
@@ -116,6 +118,13 @@ jobs:
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             $compose pull backend frontend
             docker logout ghcr.io
+
+            # Restore point for this release, taken before migrations can
+            # change anything. A failed dump stops the deploy; a failed S3
+            # upload only warns, since the local dump is enough to undo a bad
+            # migration. Kept in $APP_DIR/backups.
+            $compose up -d --wait postgres
+            bash ops/pg-backup.sh predeploy
 
             # Migrate before replacing containers, so a failed migration leaves
             # the running version untouched. traefik.enable=false keeps Traefik
