@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { login, logout, me, refresh, register } from '../controllers/authController';
 import { createCheckoutSession } from '../controllers/billingController';
 import { createProjectHandler, getProjects } from '../controllers/projectController';
-import { checkHealth, getDocumentStatus, getAllDocuments, getDocumentOverview, getNotifications, markAsRead, remindFromNotification, downloadDocument, searchDocuments, updateDocumentProcessingResult, createDocumentUploadUrl, completeDocumentUpload, deleteDocument } from '../controllers/documentController';
+import { getDocumentStatus, getAllDocuments, getDocumentOverview, getNotifications, markAsRead, remindFromNotification, downloadDocument, searchDocuments, updateDocumentProcessingResult, createDocumentUploadUrl, completeDocumentUpload, deleteDocument } from '../controllers/documentController';
 import { getCrew, remindCrewMember } from '../controllers/crewController';
+import { checkHealth, checkReadiness } from '../controllers/healthController';
 import { askQuestion } from '../controllers/ragController';
 import { getPendingReviews, reviewDocument } from '../controllers/reviewController';
 import { requireCaptcha } from '../middleware/captcha';
@@ -14,6 +15,7 @@ const router = Router();
 
 // Routes
 router.get('/health', checkHealth);
+router.get('/health/ready', checkReadiness);
 router.post('/internal/documents/:id/processing-result', workerCallbackRateLimiter, updateDocumentProcessingResult);
 router.post('/auth/register', authRateLimiter, requireCaptcha, register);
 router.post('/auth/login', authRateLimiter, requireCaptcha, login);

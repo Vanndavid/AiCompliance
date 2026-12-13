@@ -473,6 +473,8 @@ Pushing to `main` runs `.github/workflows/deploy.yml`:
 
 The VPS only needs Docker, `docker-compose.prod.yml` and `.env` in `/home/ubuntu/traefik-projects/AiCompliance`. It does not build anything or need the source.
 
+- **Health checks:** `GET /api/health` only says the process is up. `GET /api/health/ready` also runs `SELECT 1` against Postgres (2s timeout) and returns `503` when that fails. The backend image's Docker `HEALTHCHECK` uses the readiness check, so a backend that can't reach the database fails `up --wait` and the deploy, and Traefik stops routing to it.
+- **Uptime alerts:** `.github/workflows/uptime.yml` requests the readiness URL every 15 minutes. A failed run is the alert: GitHub emails whoever last changed its schedule. Start it by hand from the Actions tab to check production now.
 - **Roll back:** re-run the `deploy` job of an earlier successful run. It redeploys that commit's images without rebuilding. Migrations are not undone.
 - **Frontend settings** are baked in at build time from repository variables: `VITE_API_BASE_URL` (default `https://api.aicompliance.vanndavidteng.com`) and `VITE_ENABLE_DEMO_LOGIN` (default `true`).
 - **Server architecture:** images are built for `linux/amd64`. For an ARM VPS, set the repository variable `IMAGE_PLATFORMS` to `linux/arm64`.

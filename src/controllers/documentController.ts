@@ -24,11 +24,6 @@ import { normalizeS3Etag } from '../utils/s3Etag';
 
 const UPLOADING_DOCUMENT_STATUS = 'uploading';
 
-// GET /api/health
-export const checkHealth = (_req: Request, res: Response) => {
-  res.json({ status: 'active', message: 'API is running' });
-};
-
 // POST /api/documents/upload-url
 export const createDocumentUploadUrl = async (req: Request, res: Response) => {
   const { fileName, mimeType, sizeBytes, projectId } = req.body || {};
