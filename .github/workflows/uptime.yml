@@ -1,0 +1,51 @@
+name: Uptime
+
+# Checks production's readiness endpoint every 15 minutes, so an outage is
+# noticed even when no deploy is running. The endpoint returns 503 when the
+# backend can't reach Postgres, and Traefik stops routing to a backend whose
+# health check fails, so either way this request fails.
+#
+# A failed run is the alert: GitHub emails the person who last changed the
+# cron line below about failed scheduled runs (Settings > Notifications >
+# Actions, on by default).
+#
+# Limits of GitHub's scheduler: runs can start late when Actions is busy, and
+# in a public repository scheduled workflows are turned off after 60 days
+# without any activity in the repository (GitHub emails a warning first; turn
+# it back on from the Actions tab).
+#
+# Optional repository variable:
+#   UPTIME_URL  default https://api.aicompliance.vanndavidteng.com/api/health/ready
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the API can reach its database
+        env:
+          URL: ${{ vars.UPTIME_URL || 'https://api.aicompliance.vanndavidteng.com/api/health/ready' }}
+        run: |
+          # Three tries 30s apart, so one dropped request or a deploy swapping
+          # containers doesn't raise an alert.
+          for attempt in 1 2 3; do
+            if curl -fsS --max-time 10 "$URL"; then
+              echo
+              exit 0
+            fi
+            echo "::warning::Attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 30; fi
+          done
+          echo "::error::$URL failed three times in a row"
+          exit 1
