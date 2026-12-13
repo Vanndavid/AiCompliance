@@ -33,6 +33,9 @@ COPY prisma ./prisma
 COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 3000
+# Readiness, not liveness: the container only counts as healthy while it can
+# reach Postgres, so a deploy whose backend can't use the database fails, and
+# Traefik stops routing to it. The endpoint gives up on the database after 2s.
 HEALTHCHECK --interval=5s --timeout=3s --start-period=30s --retries=3 \
-  CMD wget -qO /dev/null http://127.0.0.1:3000/api/health || exit 1
+  CMD wget -qO /dev/null http://127.0.0.1:3000/api/health/ready || exit 1
 CMD ["node", "dist/server.js"]
