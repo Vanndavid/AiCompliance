@@ -1,0 +1,5 @@
+# Nightly Postgres backup. Install on the VPS as /etc/cron.d/aicompliance-backup
+# (owned by root, mode 644). The time is in the server's timezone, which
+# `timedatectl` shows; pick a quiet hour. Check the log with:
+#   tail /var/log/aicompliance-backup.log
+30 16 * * * root /bin/bash /home/ubuntu/traefik-projects/AiCompliance/ops/pg-backup.sh nightly >> /var/log/aicompliance-backup.log 2>&1

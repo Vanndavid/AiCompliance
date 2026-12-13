@@ -469,13 +469,56 @@ Pushing to `main` runs `.github/workflows/deploy.yml`:
 
 1. **CI** (`node.js.yml`): backend tests and type-check, frontend build. Nothing deploys unless this passes.
 2. **Build**: the backend (`Dockerfile`) and frontend (`frontend/Dockerfile`) images are built in GitHub Actions and pushed to GHCR as `ghcr.io/vanndavid/aicompliance-{backend,frontend}:<commit-sha>`.
-3. **Deploy**: the job copies `docker-compose.prod.yml` to the VPS, pulls the images, runs `prisma migrate deploy` in a one-off container, then `docker compose up -d --wait`, which fails the job if the backend never turns healthy.
+3. **Deploy**: the job copies `docker-compose.prod.yml` and `ops/` scripts to the VPS, pulls the images, dumps the database (see [Backups](#backups)), runs `prisma migrate deploy` in a one-off container, then `docker compose up -d --wait`, which fails the job if the backend never turns healthy.
 
 The VPS only needs Docker, `docker-compose.prod.yml` and `.env` in `/home/ubuntu/traefik-projects/AiCompliance`. It does not build anything or need the source.
 
-- **Roll back:** re-run the `deploy` job of an earlier successful run. It redeploys that commit's images without rebuilding. Migrations are not undone.
+- **Roll back:** re-run the `deploy` job of an earlier successful run. It redeploys that commit's images without rebuilding. Migrations are not undone; to undo one, restore the `predeploy` dump taken before it ran (see [Backups](#backups)).
 - **Frontend settings** are baked in at build time from repository variables: `VITE_API_BASE_URL` (default `https://api.aicompliance.vanndavidteng.com`) and `VITE_ENABLE_DEMO_LOGIN` (default `true`).
 - **Server architecture:** images are built for `linux/amd64`. For an ARM VPS, set the repository variable `IMAGE_PLATFORMS` to `linux/arm64`.
 - **Database access:** Postgres has no published port and sits on an internal Docker network shared only with the backend, so it can't be reached from outside or reach the internet. Its password is `POSTGRES_PASSWORD` in the VPS `.env`, which `DATABASE_URL` must match. For a shell: `docker exec -it aicompliance_postgres psql -U postgres aicompliance`.
 
 The Lambda worker (`lambdaWorker/`) is still deployed separately.
+
+### Backups
+
+`ops/pg-backup.sh` runs on the VPS host. It takes a `pg_dump -Fc` of `aicompliance` through `docker exec aicompliance_postgres`, reads the archive back to check it, keeps it locally and copies it to S3 with server-side encryption.
+
+| Kind | When | Local copy | S3 copy | If it fails |
+| --- | --- | --- | --- | --- |
+| `nightly` | cron, `ops/aicompliance-backup.cron` | newest 7 in `/home/ubuntu/traefik-projects/AiCompliance/backups/` | `s3://<bucket>/postgres/nightly/`, expires after 30 days | exits non-zero, logs to `/var/log/aicompliance-backup.log`, pings `<BACKUP_PING_URL>/fail` |
+| `predeploy` | `deploy.yml`, right before `prisma migrate deploy` | newest 7, same folder | `s3://<bucket>/postgres/predeploy/`, 30 days | a failed dump fails the deploy; a failed upload only warns |
+
+Files are named `aicompliance-<kind>-<UTC timestamp>.dump`.
+
+**One-time setup** (AWS console or CLI, then the VPS):
+
+1. Create a dedicated bucket in `ap-southeast-2` with public access blocked and **versioning on**. With versioning on, a compromised server can't destroy existing backups by overwriting them. Apply `ops/backup-s3-lifecycle.json` (`aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-configuration file://ops/backup-s3-lifecycle.json`).
+2. Create an IAM user for backups only and attach `ops/backup-iam-policy.json` with `BACKUP_BUCKET` replaced. It can write under `postgres/`, but can't read, list or delete. Don't reuse the app's AWS keys.
+3. On the VPS, copy `ops/backup.env.example` to `backup.env` next to `docker-compose.prod.yml`, fill it in and `chmod 600` it. Keep these keys out of `.env`, which is loaded into the backend container.
+4. Install the cron job: `install -m 644 ops/aicompliance-backup.cron /etc/cron.d/aicompliance-backup`. It runs as root; if `VPS_USER` isn't root, change the user field to match, so both kinds of dump can manage the same folder.
+5. Optional: create a check on healthchecks.io (or similar) with a 1-day period and put its URL in `BACKUP_PING_URL`. It alerts when a nightly backup fails or doesn't run.
+6. Run `bash ops/pg-backup.sh nightly` once by hand and check the object appears in S3.
+
+**Restore drill.** `ops/pg-restore-test.sh <dump>` restores a dump into a throwaway `pgvector/pgvector:pg16` container with no network. It compares row counts per table with the live database and exits non-zero on any difference. Rows written after the dump show up as differences, so drill with a fresh dump:
+
+```bash
+cd /home/ubuntu/traefik-projects/AiCompliance
+bash ops/pg-backup.sh predeploy
+bash ops/pg-restore-test.sh "$(ls -1t backups/*.dump | head -1)"
+```
+
+**Restoring production.** This drops the live database and recreates it from the dump, so tables a later migration added go too.
+
+```bash
+cd /home/ubuntu/traefik-projects/AiCompliance
+compose="docker compose -f docker-compose.prod.yml"
+bash ops/pg-backup.sh predeploy      # keep what's there now, just in case
+$compose stop backend
+docker exec aicompliance_postgres dropdb -U postgres --force aicompliance
+docker exec -i aicompliance_postgres pg_restore -U postgres -d postgres --create \
+  --exit-on-error < backups/<file>.dump
+$compose start backend
+```
+
+The dump includes Prisma's `_prisma_migrations` table. If you are undoing a migration, re-run the `deploy` job of the commit that matches the restored schema. The backup IAM user can't read S3. To restore from an S3 copy, download it with your own AWS credentials and `scp` it to `backups/` on the VPS.
